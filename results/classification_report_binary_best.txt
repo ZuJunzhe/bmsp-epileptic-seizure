@@ -1,0 +1,10 @@
+Best binary model (by OOF F1): SVM (RBF)
+
+              precision    recall  f1-score   support
+
+ Non-seizure     0.9932    0.9952    0.9942      9200
+     Seizure     0.9807    0.9726    0.9766      2300
+
+    accuracy                         0.9907     11500
+   macro avg     0.9869    0.9839    0.9854     11500
+weighted avg     0.9907    0.9907    0.9907     11500

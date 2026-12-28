@@ -1,0 +1,39 @@
+{
+  "n_segments": 11500,
+  "n_time_points": 178,
+  "sampling_frequency_hz": 173.61,
+  "segment_duration_s": 1.03,
+  "label_counts": {
+    "Seizure": 2300,
+    "Tumor region": 2300,
+    "Healthy area": 2300,
+    "Eyes closed": 2300,
+    "Eyes open": 2300
+  },
+  "binary_counts": {
+    "Seizure": 2300,
+    "Non-seizure": 9200
+  },
+  "n_recordings": 500,
+  "chunks_per_recording": 23,
+  "recordings_per_class": {
+    "Seizure": 100,
+    "Tumor region": 100,
+    "Healthy area": 100,
+    "Eyes closed": 100,
+    "Eyes open": 100
+  },
+  "chunks_per_class": {
+    "Seizure": 2300,
+    "Tumor region": 2300,
+    "Healthy area": 2300,
+    "Eyes closed": 2300,
+    "Eyes open": 2300
+  },
+  "max_distinct_labels_per_recording": 1,
+  "missing_values": 0,
+  "amplitude_min": -1885.0,
+  "amplitude_max": 2047.0,
+  "amplitude_mean": -7.722436248168051,
+  "amplitude_std": 164.58802877727965
+}

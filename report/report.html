@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BMSP Course Design Report - Junzhe Zu</title>
+<style>
+  @page { size: A4; margin: 22mm 20mm 22mm 20mm; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "Times New Roman", "SimSun", serif; font-size: 11.5pt; line-height: 1.55; color: #111; }
+  h2 { font-size: 15pt; color: #1f3a5f; border-bottom: 1.5px solid #1f3a5f; padding-bottom: 4px; margin: 22px 0 10px 0; page-break-after: avoid; }
+  h3 { font-size: 12.5pt; color: #1f3a5f; margin: 16px 0 6px 0; page-break-after: avoid; }
+  h4 { font-size: 11.5pt; margin: 8px 0 4px 0; page-break-after: avoid; }
+  p { margin: 6px 0; text-align: justify; }
+  .abstract { background: #f4f7fb; border-left: 4px solid #1f3a5f; padding: 10px 14px; font-size: 10.8pt; }
+  table.data { width: 100%; border-collapse: collapse; margin: 10px auto 6px auto; font-size: 10.2pt; page-break-inside: avoid; }
+  table.data th { background: #1f3a5f; color: #fff; padding: 6px 6px; font-weight: bold; text-align: center; }
+  table.data td { border-bottom: 1px solid #d5dbe3; padding: 5px 6px; text-align: center; }
+  table.data tr:nth-child(even) td { background: #f6f8fb; }
+  table.data td.left { text-align: left; }
+  table.data tr.best td { font-weight: bold; background: #e8f1e4; }
+  .caption { text-align: center; font-size: 10pt; color: #333; margin: 4px auto 14px auto; }
+  .caption b { color: #1f3a5f; }
+  figure { margin: 12px auto 10px auto; text-align: center; page-break-inside: avoid; }
+  figure img { max-width: 100%; }
+  figure.wide img { width: 165mm; }
+  figure.half img { width: 125mm; }
+  ul, ol { margin: 5px 0 8px 0; padding-left: 24px; }
+  li { margin: 2px 0; text-align: justify; }
+  .note { font-size: 10pt; color: #444; background: #fffbe8; border: 1px solid #eadfb0; padding: 8px 12px; margin: 10px 0; }
+  .refs { font-size: 10.2pt; }
+  .refs li { margin-bottom: 5px; }
+  .githublink { font-family: Consolas, monospace; font-size: 10.5pt; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 10pt; background: #f0f2f5; padding: 0 3px; }
+</style>
+</head>
+<body>
+
+<!-- ==================== ABSTRACT ==================== -->
+<h2>Abstract</h2>
+<div class="abstract">
+This report shows a complete EEG signal processing project for epileptic seizure detection. I use the public
+<i>Epileptic Seizure Recognition</i> dataset. It has 11,500 segments (about one second each) from 500 original recordings.
+Each segment has 178 samples, and the sampling rate is 173.61 Hz. There are five classes. I extract 30 simple
+features from three views: time domain, frequency domain and wavelet domain. Then I train five classifiers:
+Logistic Regression, RBF-SVM, Random Forest, Histogram Gradient Boosting and a small MLP. I test them with
+stratified 5-fold cross-validation on two tasks: a binary task (seizure or not) and the original five-class
+task. For the binary task, the best model is RBF-SVM. Its out-of-fold accuracy is 99.07%, the F1 score of the
+seizure class is 0.9766, and the ROC-AUC is 0.9989. I also find that the 11,500 segments are 23 chunks cut
+from each of 500 recordings. So I add a stricter test: recording-level grouped 5-fold cross-validation. In
+this test, all chunks of one recording stay in the same fold. The F1 score drops by 0.7 to 2.1 points (the
+best F1 is about 0.955, and accuracy is about 98.2%). This means part of the good result of the random split
+comes from similar chunks of the same recording being in both the training and test sets. The five-class task
+is much harder. The best model is Histogram Gradient Boosting, with macro-F1 0.8209. Most errors are between
+tumour region and healthy area, and between eyes closed and eyes open. Seizure segments are still easy to
+detect (F1 = 0.9741). The results show that simple time-frequency features are good enough for seizure
+detection, but separating the four non-seizure states is still a hard problem.
+</div>
+
+<!-- ==================== 1 INTRODUCTION ==================== -->
+<h2>1&nbsp;&nbsp;Introduction</h2>
+<p>Epilepsy is a common brain disease. A person with epilepsy may have seizures from time to time. When a
+seizure happens, the EEG (electroencephalogram, a record of the electrical activity of the brain) shows
+abnormal waves. These waves usually have large amplitude and strong rhythm. In hospitals, doctors often check
+EEG recordings by eyes. This is slow work. Also, different doctors may give different labels on the same
+recording. So researchers want to use computers to detect seizures automatically.</p>
+
+<p>In this course design project, I build a full pipeline on the public <i>Epileptic Seizure Recognition</i>
+dataset. I try to answer two research questions:</p>
+<ul>
+  <li><b>RQ1 (binary task):</b> If I only use simple and easy-to-understand features from the time, frequency
+      and wavelet domains, and use classical machine learning models, how well can I tell seizure segments
+      from non-seizure segments?</li>
+  <li><b>RQ2 (five-class task):</b> If the non-seizure segments are further divided into four states
+      (tumour region, healthy area, eyes closed, eyes open), which classes are easy to mix up? What does
+      this tell us about what the features can and cannot see?</li>
+</ul>
+
+<p>My work has four parts: (1) I write a full pipeline with code that can be run again by one command, and
+put it on GitHub; (2) I compare five classifiers under the same validation setting; (3) I find the
+&quot;chunk&quot; structure of this dataset and add a recording-level grouped cross-validation, which gives
+a more honest result; (4) I study which features are important, and try to explain why some classes are
+confused. This is an individual project, so all the coding, experiments and writing are done by me alone.</p>
+
+<!-- ==================== 2 DATASET ==================== -->
+<h2>2&nbsp;&nbsp;Dataset and Acquisition Understanding</h2>
+
+<h3>2.1&nbsp;&nbsp;Where the data comes from</h3>
+<p>The dataset is from Kaggle: <i>Epileptic Seizure Recognition</i> by Harun Shimanto. It comes from the Bonn
+University EEG database collected by Andrzejak et al. [1]. The original EEG includes five kinds of recordings:
+(1) seizure activity from patients with epilepsy, recorded inside the brain; (2) recordings from the tumour
+region; (3) recordings from the healthy brain area; (4) recordings from healthy volunteers with eyes closed;
+(5) recordings from healthy volunteers with eyes open. The Kaggle version packs them into 11,500 fixed-length
+numeric segments.</p>
+
+<h3>2.2&nbsp;&nbsp;What the data looks like</h3>
+<p>The CSV file has 11,500 rows and 180 columns: one identifier column (for example <code>X21.V1.791</code>),
+178 sample columns <code>X1</code>&ndash;<code>X178</code>, and the label column <code>y</code>. There is no
+missing value. When I checked the identifier column carefully, I found how the data was built (this is also
+explained on Kaggle): each original recording is 23.6 s long and has 4,097 samples. The authors cut each
+recording into 23 chunks, and each chunk has 178 samples (about one second). Then they shuffled all the
+chunks. So the identifier has two parts, separated by the first dot: the <b>chunk number</b>
+<code>X1</code>&ndash;<code>X23</code>, and the <b>recording ID</b> after the dot (for example
+<code>V1.791</code>, or just <code>V11</code>, <code>V12</code>, <code>V13</code> and <code>V14</code> for the
+last four recordings). In total there are 500 recordings (100 per class), each recording gives 23 chunks,
+and all chunks of one recording have the same label. Table&nbsp;1 gives a summary of the dataset. Figure&nbsp;1 shows the number of segments
+in each class, and Figure&nbsp;2 shows one example waveform from each class.</p>
+
+<table class="data">
+<caption style="caption-side:top;text-align:center;font-weight:bold;padding-bottom:4px;">Table 1. Dataset summary</caption>
+<tr><th>Item</th><th>Value</th><th>Item</th><th>Value</th></tr>
+<tr><td>Segments (chunks)</td><td>11,500</td><td>Sampling rate</td><td>173.61 Hz</td></tr>
+<tr><td>Time points per segment</td><td>178</td><td>Segment (chunk) duration</td><td>&asymp; 1.03 s</td></tr>
+<tr><td>Frequency resolution</td><td>&asymp; 0.98 Hz</td><td>Missing values</td><td>0</td></tr>
+<tr><td>Classes</td><td>5 (2,300 segments each)</td><td>Binary split</td><td>2,300 seizure / 9,200 non-seizure</td></tr>
+<tr><td>Original recordings</td><td>500 (100 per class)</td><td>Chunks per recording</td><td>23 (one label per recording)</td></tr>
+<tr><td>Label 1</td><td>Seizure activity</td><td>Label 2</td><td>Tumour region</td></tr>
+<tr><td>Label 3</td><td>Healthy brain area</td><td>Labels 4 / 5</td><td>Eyes closed / Eyes open</td></tr>
+</table>
+
+<div class="note">
+<b>A note about 23.6 s.</b> The course slide says each segment is about 23.6 s. This is the length of the
+original recording (4,097 samples). The Kaggle version has only 178 samples per segment, which is about
+1.03 s at 173.61 Hz (this is also explained on the Kaggle page). So in this project I use 173.61 Hz as the
+sampling rate, and the frequency resolution is about 0.98 Hz. This makes the lowest delta band less accurate.
+I come back to this point in Section&nbsp;5.4.
+</div>
+
+<figure class="wide">
+  <img src="../figures/fig1_class_distribution.png" alt="class distribution">
+  <div class="caption"><b>Figure 1.</b> Class distribution: (a) the five original classes are equal (2,300
+  segments each); (b) in the binary task, seizure and non-seizure segments have a ratio of 1:4.</div>
+</figure>
+
+<figure class="half">
+  <img src="../figures/fig2_sample_waveforms.png" alt="sample waveforms">
+  <div class="caption"><b>Figure 2.</b> One example EEG segment from each class. The seizure segment (top) has
+  much larger amplitude than the tumour and healthy segments. The eyes-closed segment has a regular rhythm
+  like alpha waves, while the tumour and healthy segments have slow and irregular waves.</div>
+</figure>
+
+<h3>2.3&nbsp;&nbsp;Class balance and the chunk structure</h3>
+<p>The five classes have the same number of segments, so accuracy is a fair measure for the five-class task.
+In the binary task, the ratio is 1:4 (2,300 seizure vs 9,200 non-seizure). If a model simply says
+&ldquo;non-seizure&rdquo; for every segment, it already gets 80% accuracy. For this reason, I also report the
+F1 score, recall and ROC-AUC of the seizure class.</p>
+
+<p>A more important point is that the 11,500 segments are not independent. The 23 chunks of one recording
+come from the same person and the same state, so they are very similar. If we split all chunks randomly,
+chunks of the same recording can fall into both the training set and the test set. This can make the result
+look better than it really is. Because the recording ID is written in the identifier column, I use it as
+the group and add recording-level grouped cross-validation in Section&nbsp;3.5.</p>
+
+<!-- ==================== 3 METHOD ==================== -->
+<h2>3&nbsp;&nbsp;Methodology</h2>
+
+<h3>3.1&nbsp;&nbsp;Pipeline overview</h3>
+<p>The pipeline follows the four steps required by the course: (1) <b>understand the data</b> &mdash; load the
+file, check the columns and labels, and read the identifier structure; (2) <b>preprocess</b> &mdash; check the
+signals and scale features without information leakage; (3) <b>extract features</b> &mdash; compute 30 features
+from the time, frequency and wavelet domains; (4) <b>classify and analyse</b> &mdash; train five classifiers,
+do cross-validation, compute metrics, draw confusion matrices, and study feature importance. The whole
+pipeline can be run again with one command (<code>python run_all.py</code>).</p>
+
+<h3>3.2&nbsp;&nbsp;Preprocessing</h3>
+<ul>
+  <li><b>Check:</b> the code checks that there are 178 numeric sample columns, that labels are in {1,&hellip;,5},
+      and that there is no missing value.</li>
+  <li><b>Filter:</b> I do not add any band-pass filter. The original Bonn recordings already have a bandwidth of
+      0.5&ndash;85 Hz [1]. Also, with only 178 samples, a filter would mostly bring edge effects and is not worth it.</li>
+  <li><b>Scaling:</b> for Logistic Regression, SVM and MLP, I put <code>StandardScaler</code> (zero mean and
+      unit variance) inside a scikit-learn <code>Pipeline</code>. So the scaler is fitted on the training
+      folds only. Tree models do not care about scale, so they use the raw features.</li>
+  <li><b>Remove DC:</b> before the FFT, I subtract the mean of the segment, so the zero-frequency bin will not
+      dominate the spectrum.</li>
+</ul>
+
+<h3>3.3&nbsp;&nbsp;Feature extraction</h3>
+<p>For each segment <i>x</i><sub>1</sub>, &hellip;, <i>x</i><sub>178</sub> with sampling rate
+<i>f</i><sub>s</sub> = 173.61 Hz, I compute 30 features.</p>
+
+<h4>(a) Time domain (13 features)</h4>
+<p>First, the basic statistics of the amplitude: mean, standard deviation, skewness, kurtosis, root mean
+square (RMS), peak-to-peak value, mean absolute value, log energy
+log(1 + &Sigma;<sub><i>i</i></sub> <i>x<sub>i</sub></i><sup>2</sup>), and zero-crossing rate. I also add two
+well-known EEG descriptors. The first is <b>line length</b>:
+<i>L</i> = (1/(<i>N</i>&minus;1)) &Sigma;<sub><i>i</i></sub> |<i>x</i><sub><i>i</i>+1</sub> &minus;
+<i>x<sub>i</sub></i>|. It shows how fast the signal changes, and it usually goes up during a seizure. The
+second is the three <b>Hjorth parameters</b> [3]: activity = var(<i>x</i>),
+mobility = &radic;(var(<i>x</i>&prime;)/var(<i>x</i>)), and
+complexity = mobility(<i>x</i>&prime;)/mobility(<i>x</i>). In simple words, they describe the variance, the
+average frequency and the bandwidth of the signal.</p>
+
+<h4>(b) Frequency domain (11 features)</h4>
+<p>After removing the mean, I compute the one-sided periodogram <i>P</i>(<i>f<sub>k</sub></i>) by FFT and
+keep 0.5&ndash;85 Hz. Then I divide the power into five EEG bands: delta (0.5&ndash;4 Hz), theta (4&ndash;8 Hz),
+alpha (8&ndash;13 Hz), beta (13&ndash;30 Hz) and gamma (30&ndash;85 Hz). For each band, I take the
+<i>relative</i> power (band power divided by total power). These five features do not depend on the overall
+amplitude. I also add six shape features of the spectrum: log total power, spectral centroid
+&mu; = &Sigma; <i>f<sub>k</sub>P</i>(<i>f<sub>k</sub></i>) / &Sigma; <i>P</i>(<i>f<sub>k</sub></i>) (the
+&ldquo;centre of gravity&rdquo; of the spectrum), spectral bandwidth, normalized spectral entropy
+<i>H</i> = &minus;&Sigma; <i>p<sub>k</sub></i> log<sub>2</sub> <i>p<sub>k</sub></i> / log<sub>2</sub> <i>K</i>
+with <i>p<sub>k</sub></i> = <i>P</i>(<i>f<sub>k</sub></i>)/&Sigma;<i>P</i> (how spread the power is), spectral
+edge frequency (the frequency below which 95% of the power lies, EDF95 for short), and peak frequency
+(the frequency with the highest power).</p>
+
+<h4>(c) Wavelet domain (6 features)</h4>
+<p>For each segment, I do a 4-level discrete wavelet transform with the Daubechies-4 (<code>db4</code>)
+wavelet. It gives one approximation band (A4, 0&ndash;5.4 Hz) and four detail bands (D4: 5.4&ndash;10.9 Hz,
+D3: 10.9&ndash;21.7 Hz, D2: 21.7&ndash;43.4 Hz, D1: 43.4&ndash;86.8 Hz). I use the relative energy of each
+band (5 features) and the normalized wavelet entropy (1 feature). Unlike the FFT, which looks at the whole
+segment, the wavelet can catch short and sudden changes.</p>
+
+<h3>3.4&nbsp;&nbsp;Classifiers</h3>
+<p>I compare five classifiers. All of them use random seed 42.</p>
+<table class="data">
+<tr><th>Model</th><th>Setting</th><th>Why I choose it</th></tr>
+<tr><td class="left">Logistic Regression</td><td class="left">L2 penalty, max_iter = 3000, features standardized</td><td class="left">A simple linear baseline</td></tr>
+<tr><td class="left">SVM (RBF)</td><td class="left">C = 10, gamma = &ldquo;scale&rdquo;, features standardized</td><td class="left">A non-linear classifier; it usually works well on medium-size tabular data</td></tr>
+<tr><td class="left">Random Forest</td><td class="left">300 trees, min_samples_leaf = 2</td><td class="left">Many decision trees; robust and easy to explain by feature importance</td></tr>
+<tr><td class="left">Hist Gradient Boosting</td><td class="left">300 iterations, learning rate 0.08</td><td class="left">Boosted trees; usually one of the best models on tabular features</td></tr>
+<tr><td class="left">MLP</td><td class="left">Hidden layers (64, 32), early stopping, batch size 128</td><td class="left">A small neural network; to check if a learned non-linear mapping helps</td></tr>
+</table>
+
+<h3>3.5&nbsp;&nbsp;Evaluation protocol</h3>
+<p>I do three experiments:</p>
+<ol>
+  <li><b>Binary task + stratified 5-fold CV</b> (shuffled, seed 42). This is the usual segment-level test for
+      RQ1, and it can be compared with most published results on this Kaggle dataset.</li>
+  <li><b>Binary task + recording-level grouped 5-fold CV</b> (<code>StratifiedGroupKFold</code> by recording
+      ID, shuffled, seed 42). All 23 chunks of one recording stay in the same fold. So every test segment
+      comes from a recording that the model has never seen. If the result is much lower than experiment 1, it
+      means the random split is helped by near-duplicate chunks. This grouped result is a more trustworthy
+      estimate for new recordings.</li>
+  <li><b>Five-class task + stratified 5-fold CV</b>, for RQ2.</li>
+</ol>
+<p>For each model and each experiment, I report the mean &plusmn; standard deviation of the five folds, and
+also the metrics on the pooled out-of-fold (OOF) predictions. For the binary task I use accuracy, precision,
+recall, F1 of the seizure class, specificity and ROC-AUC. For the five-class task I use accuracy,
+macro-precision, macro-recall, macro-F1 and weighted F1. Confusion matrices, ROC curves and per-class reports
+are all computed from the OOF predictions, so every segment is tested exactly once by a model that did not see
+it during training.</p>
+
+<!-- ==================== 4 RESULTS ==================== -->
+<h2>4&nbsp;&nbsp;Results</h2>
+<p>Before the classification results, Figure&nbsp;3 shows how six simple features are distributed in the five
+classes. It gives a first idea of why some classes are easy to separate and some are not.</p>
+
+<figure class="wide">
+  <img src="../figures/fig3_feature_distributions.png" alt="feature distributions">
+  <div class="caption"><b>Figure 3.</b> Distributions of six representative features in the five classes
+  (outliers are hidden for readability). Seizure segments have large RMS and line length, and lower Hjorth
+  complexity. Tumour and healthy segments are dominated by delta waves. Eyes-closed segments have the highest
+  spectral centroid and D3 wavelet energy, which reflects their strong alpha rhythm.</div>
+</figure>
+
+<h3>4.1&nbsp;&nbsp;Binary task: seizure vs non-seizure (stratified CV)</h3>
+<p>Table&nbsp;2 shows the stratified 5-fold results. All five models get more than 98% accuracy and more than
+0.997 ROC-AUC. RBF-SVM is the best model in accuracy and seizure-class F1 (0.9907 and 0.9766). Histogram
+Gradient Boosting is very close and has the highest ROC-AUC (0.9991). Logistic Regression is the weakest
+(F1 = 0.9530). This shows that a straight line is not enough, and the decision boundary is non-linear.
+Figure&nbsp;4(a) shows the F1 and ROC-AUC scores of the five models as a bar chart.</p>
+
+<table class="data">
+<caption style="caption-side:top;text-align:center;font-weight:bold;padding-bottom:4px;">Table 2. Binary task, stratified 5-fold CV (mean &plusmn; SD over folds; OOF metrics)</caption>
+<tr><th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th><th>F1 (seizure)</th><th>Specificity</th><th>ROC-AUC</th></tr>
+<tr><td class="left">Logistic Regression</td><td>0.9813 &plusmn; 0.0023</td><td>0.9582</td><td>0.9478</td><td>0.9530 &plusmn; 0.0059</td><td>0.9897</td><td>0.9975</td></tr>
+<tr class="best"><td class="left">SVM (RBF)</td><td>0.9907 &plusmn; 0.0021</td><td>0.9807</td><td>0.9726</td><td>0.9766 &plusmn; 0.0053</td><td>0.9952</td><td>0.9989</td></tr>
+<tr><td class="left">Random Forest</td><td>0.9865 &plusmn; 0.0012</td><td>0.9718</td><td>0.9604</td><td>0.9661 &plusmn; 0.0031</td><td>0.9930</td><td>0.9983</td></tr>
+<tr><td class="left">Hist Gradient Boosting</td><td>0.9897 &plusmn; 0.0018</td><td>0.9748</td><td>0.9739</td><td>0.9743 &plusmn; 0.0045</td><td>0.9937</td><td>0.9991</td></tr>
+<tr><td class="left">MLP</td><td>0.9887 &plusmn; 0.0018</td><td>0.9750</td><td>0.9683</td><td>0.9716 &plusmn; 0.0044</td><td>0.9938</td><td>0.9988</td></tr>
+</table>
+
+<p>For the best model (RBF-SVM), the pooled OOF confusion matrix is: 9,156 non-seizure segments correctly
+rejected, 44 false alarms, 2,237 seizure segments correctly found, and 63 missed seizures. In other words,
+97.26% of seizure segments are found, while only 0.48% of non-seizure segments are wrongly flagged.
+Figure&nbsp;5(a) shows this confusion matrix as a picture. In Figure&nbsp;6, the ROC curves of all five models
+are very close to the top-left corner.</p>
+
+<figure class="wide">
+  <img src="../figures/fig4_model_comparison.png" alt="model comparison">
+  <div class="caption"><b>Figure 4.</b> Comparison of classifiers: (a) binary task, F1 (seizure class) and
+  ROC-AUC; (b) five-class task, accuracy and macro-F1. The error bars show &plusmn;1 SD over the five folds.</div>
+</figure>
+
+<figure class="wide">
+  <img src="../figures/fig5_confusion_matrices.png" alt="confusion matrices">
+  <div class="caption"><b>Figure 5.</b> Confusion matrices of the best models (out-of-fold predictions):
+  (a) binary task &mdash; RBF-SVM; (b) five-class task &mdash; Histogram Gradient Boosting (see
+  Section&nbsp;4.3).</div>
+</figure>
+
+<figure class="half">
+  <img src="../figures/fig6_roc_binary.png" alt="ROC binary">
+  <div class="caption"><b>Figure 6.</b> ROC curves of the binary task (out-of-fold predictions). All models
+  get AUC &ge; 0.9975.</div>
+</figure>
+
+<h3>4.2&nbsp;&nbsp;Recording-level grouped cross-validation</h3>
+<p>Table&nbsp;3 shows the grouped test, where all chunks of one recording stay in the same fold. The
+seizure-class F1 drops by 0.7&ndash;2.1 points compared with Table&nbsp;2. For example, RBF-SVM goes from
+0.9766 to 0.9554, and Histogram Gradient Boosting goes from 0.9743 to 0.9547. Accuracy goes down from about
+0.99 to about 0.982. All five models drop in a similar way (Figure&nbsp;7). This confirms that the random
+chunk-level split is a little too optimistic: chunks of the same recording are on both sides of the split, and
+they are more similar than chunks from different recordings. Under the stricter test, RBF-SVM, MLP and
+Histogram Gradient Boosting are almost the same (F1 &asymp; 0.955, AUC &asymp; 0.997), and Logistic Regression
+is still the weakest. Even so, about 98% accuracy and 0.955 F1 on unseen recordings is still a good result.</p>
+
+<table class="data">
+<caption style="caption-side:top;text-align:center;font-weight:bold;padding-bottom:4px;">Table 3. Binary task, recording-level grouped 5-fold CV (mean &plusmn; SD over folds; OOF metrics)</caption>
+<tr><th>Model</th><th>Accuracy</th><th>F1 (seizure)</th><th>Specificity</th><th>ROC-AUC</th><th>&Delta; F1 vs Table 2</th></tr>
+<tr><td class="left">Logistic Regression</td><td>0.9785 &plusmn; 0.0023</td><td>0.9460 &plusmn; 0.0061</td><td>0.9880</td><td>0.9958</td><td>&minus;0.0070</td></tr>
+<tr class="best"><td class="left">SVM (RBF)</td><td>0.9823 &plusmn; 0.0026</td><td>0.9554 &plusmn; 0.0072</td><td>0.9917</td><td>0.9970</td><td>&minus;0.0212</td></tr>
+<tr><td class="left">Random Forest</td><td>0.9813 &plusmn; 0.0085</td><td>0.9529 &plusmn; 0.0227</td><td>0.9903</td><td>0.9965</td><td>&minus;0.0132</td></tr>
+<tr><td class="left">Hist Gradient Boosting</td><td>0.9820 &plusmn; 0.0066</td><td>0.9547 &plusmn; 0.0178</td><td>0.9907</td><td>0.9974</td><td>&minus;0.0196</td></tr>
+<tr><td class="left">MLP</td><td>0.9821 &plusmn; 0.0030</td><td>0.9550 &plusmn; 0.0077</td><td>0.9901</td><td>0.9958</td><td>&minus;0.0166</td></tr>
+</table>
+
+<figure class="half">
+  <img src="../figures/fig7_group_cv_comparison.png" alt="grouped CV comparison">
+  <div class="caption"><b>Figure 7.</b> Effect of the evaluation protocol on the binary task: seizure-class F1
+  with random chunk-level stratified splits vs recording-level grouped splits.</div>
+</figure>
+
+<h3>4.3&nbsp;&nbsp;Five-class task</h3>
+<p>The five-class results are in Table&nbsp;4 and Figure&nbsp;4(b). The performance is much lower than the
+binary task. The best model, Histogram Gradient Boosting, gets 82.10% accuracy and 0.8209 macro-F1, while
+Logistic Regression goes down to 74.70%. It is also interesting that the MLP (79.16%) does not beat RBF-SVM
+(79.18%). This shows that when there are only 30 hand-made features, a bigger model does not automatically
+help.</p>
+
+<table class="data">
+<caption style="caption-side:top;text-align:center;font-weight:bold;padding-bottom:4px;">Table 4. Five-class task, stratified 5-fold CV (mean &plusmn; SD over folds; OOF metrics)</caption>
+<tr><th>Model</th><th>Accuracy</th><th>Macro-Precision</th><th>Macro-Recall</th><th>Macro-F1</th><th>Weighted F1</th></tr>
+<tr><td class="left">Logistic Regression</td><td>0.7470 &plusmn; 0.0116</td><td>0.7462</td><td>0.7470</td><td>0.7457 &plusmn; 0.0112</td><td>0.7457</td></tr>
+<tr><td class="left">SVM (RBF)</td><td>0.7918 &plusmn; 0.0157</td><td>0.7935</td><td>0.7918</td><td>0.7905 &plusmn; 0.0159</td><td>0.7905</td></tr>
+<tr><td class="left">Random Forest</td><td>0.8012 &plusmn; 0.0065</td><td>0.8015</td><td>0.8012</td><td>0.8005 &plusmn; 0.0067</td><td>0.8005</td></tr>
+<tr class="best"><td class="left">Hist Gradient Boosting</td><td>0.8210 &plusmn; 0.0077</td><td>0.8217</td><td>0.8210</td><td>0.8209 &plusmn; 0.0076</td><td>0.8209</td></tr>
+<tr><td class="left">MLP</td><td>0.7916 &plusmn; 0.0091</td><td>0.7916</td><td>0.7916</td><td>0.7908 &plusmn; 0.0092</td><td>0.7908</td></tr>
+</table>
+
+<p>Table&nbsp;5 gives the per-class results of the best model. Seizure segments are found almost perfectly
+(F1 = 0.9741), which agrees with the binary result. The other four classes form two confused pairs:
+<b>tumour region vs healthy area</b> (F1 = 0.7017 and 0.7178; 577 tumour segments are predicted as healthy, and
+515 healthy segments are predicted as tumour) and <b>eyes closed vs eyes open</b> (0.8747 and 0.8365; 302
+eyes-closed segments are predicted as eyes-open, and 177 in the other direction). Only 65 of 2,300 seizure
+segments are misclassified. The full confusion matrix is in Figure&nbsp;5(b).</p>
+
+<table class="data">
+<caption style="caption-side:top;text-align:center;font-weight:bold;padding-bottom:4px;">Table 5. Per-class OOF results of the best five-class model (Hist Gradient Boosting)</caption>
+<tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1-score</th><th>Support</th></tr>
+<tr><td class="left">Seizure activity</td><td>0.9764</td><td>0.9717</td><td>0.9741</td><td>2,300</td></tr>
+<tr><td class="left">Tumour region</td><td>0.7151</td><td>0.6887</td><td>0.7017</td><td>2,300</td></tr>
+<tr><td class="left">Healthy area</td><td>0.7114</td><td>0.7243</td><td>0.7178</td><td>2,300</td></tr>
+<tr><td class="left">Eyes closed</td><td>0.8979</td><td>0.8526</td><td>0.8747</td><td>2,300</td></tr>
+<tr><td class="left">Eyes open</td><td>0.8077</td><td>0.8674</td><td>0.8365</td><td>2,300</td></tr>
+<tr><td class="left"><b>Macro avg</b></td><td>0.8217</td><td>0.8210</td><td>0.8209</td><td>11,500</td></tr>
+</table>
+
+<!-- ==================== 5 DISCUSSION ==================== -->
+<h2>5&nbsp;&nbsp;Discussion</h2>
+
+<h3>5.1&nbsp;&nbsp;Why is seizure detection so accurate?</h3>
+<p>Figure&nbsp;3 (in Section&nbsp;4) shows that seizure segments are very different from other classes in
+amplitude features. The median RMS is 278.5 for seizure segments, but only 44.5&ndash;65.2 for the
+non-seizure classes. The median line length is 63.7 versus 6.9&ndash;18.8, and the median peak-to-peak
+value is 1,194 versus 186&ndash;269. This fits the nature of seizure EEG: large amplitude and strong rhythm.
+Features like Hjorth complexity, line length and band power directly describe these properties. That is
+why even a linear model gets 0.953 F1, and the non-linear SVM gets 0.9766 on the stratified test (0.9554 on
+unseen recordings). The remaining errors (63 missed seizures and 44 false alarms for RBF-SVM) are probably
+hard segments near the start or the end of a seizure, where the amplitude is smaller, or segments with
+noise.</p>
+
+<h3>5.2&nbsp;&nbsp;Why are tumour/healthy and eyes-closed/eyes-open confused?</h3>
+<p>The two confused pairs both have simple explanations at the signal level. Tumour-region and healthy-area
+recordings are both intracranial recordings, and both have a slow-wave background. Their median delta relative
+power is about 0.63 and 0.67, and their median spectral centroid is about 4.9 and 4.6 Hz. These two features
+almost overlap. They only differ a little in amplitude and complexity (median Hjorth complexity 3.40 vs 3.84).
+With only 30 global features from a one-second window, we do not have the spatial information needed to tell
+tumour tissue from healthy tissue. For eyes closed and eyes open, both are surface recordings from healthy
+volunteers, and the main difference is alpha rhythm. Eyes-closed segments have a clear alpha rhythm (median
+relative alpha 0.39, spectral centroid 10.5 Hz, D3 energy 0.22). Eyes-open segments show alpha blocking: the
+relative alpha is much lower (0.20), the delta power is higher (0.37 vs 0.18), and the spectral centroid is
+lower (8.9 Hz). The features can see this difference, but the alpha amplitude changes a lot from person to
+person, so there are 302 + 177 mixed-up segments. Seizure segments live in a completely different amplitude
+range, so they are rarely confused with other classes.</p>
+
+<h3>5.3&nbsp;&nbsp;Feature importance</h3>
+<p>Figure&nbsp;8 shows the Gini importance of the Random Forest trained on all five classes. The top features
+are complexity and amplitude features: <code>hjorth_complexity</code> (0.085), <code>std</code> (0.071),
+<code>total_power_log</code> (0.069), <code>line_length</code> (0.058), <code>hjorth_activity</code> (0.058)
+and <code>hjorth_mobility</code> (0.056), followed by <code>peak_to_peak</code>, spectral centroid and RMS. The
+relative powers of beta and alpha bands, and the wavelet D3 energy, also enter the top 15. This shows that all
+three feature domains are useful. Hjorth complexity is important because it is high when slow and fast waves
+are mixed together (tumour and healthy area), and low when one rhythm dominates (eyes closed alpha waves,
+seizure waves).</p>
+
+<figure class="half">
+  <img src="../figures/fig8_feature_importance.png" alt="feature importance">
+  <div class="caption"><b>Figure 8.</b> Top-15 Random Forest feature importances for the five-class model.
+  Time-domain complexity and amplitude features are on the top, and spectral and wavelet features also add
+  useful information.</div>
+</figure>
+
+<h3>5.4&nbsp;&nbsp;Limitations</h3>
+<ul>
+  <li><b>Short segments:</b> 178 samples at 173.61 Hz is only about 1.03 s, so the frequency resolution is only
+      about 0.98 Hz. The delta band (0.5&ndash;4 Hz) is estimated from very few FFT bins, and activity below
+      0.5 Hz cannot be seen. If we used the original 4,097-sample recordings, the spectrum would be much
+      finer.</li>
+  <li><b>Chunked observations:</b> the 23 segments from one recording are strongly correlated. Random
+      segment-level CV is therefore too optimistic, and the recording-level grouped test in Section&nbsp;4.2
+      is more realistic. The grouping comes from the recording ID in the identifier column. I checked that it
+      matches the labels perfectly (every recording has one label), but it should not be treated as a verified
+      patient ID.</li>
+  <li><b>Hand-made features only:</b> I did not try deep learning models, such as a CNN on raw signals or on
+      time-frequency images. They might do better on the hard five-class problem, but they are less
+      interpretable and need more data and computing power.</li>
+  <li><b>Fixed hyperparameters:</b> I used reasonable default settings for the classifiers and did not do
+      nested tuning. A nested cross-validation might give a slightly better score for the best model.</li>
+  <li><b>One random seed:</b> all experiments use seed 42. The standard deviations between folds are small
+      (&le;0.023), so the model ranking is unlikely to change with another seed. Still, repeated CV would make
+      the conclusion stronger.</li>
+</ul>
+
+<!-- ==================== 6 CONCLUSION ==================== -->
+<h2>6&nbsp;&nbsp;Conclusion</h2>
+<p>This project built a complete and reproducible biomedical signal processing pipeline for EEG-based
+epileptic seizure detection. I extracted 30 easy-to-understand features from the time, frequency and wavelet
+domains, and compared five classical classifiers under three cross-validation settings. For the binary task,
+RBF-SVM reached 99.07% accuracy, 0.9766 seizure-class F1 and 0.9989 ROC-AUC on the random segment-level split.
+On the stricter recording-level grouped split, which keeps chunks of the same recording in one fold, the best
+models still reached about 98.2% accuracy and 0.955 F1. For the five-class task, Histogram Gradient Boosting
+reached 82.10% accuracy and 0.8209 macro-F1. Seizure segments were still almost perfectly separable
+(F1 = 0.9741), while tumour/healthy and eyes-closed/eyes-open segments were the main sources of error. The
+results show that simple time-frequency features are good enough for reliable seizure screening, that a
+careful validation design matters when segments come from the same recordings, and that a finer spectrum and
+spatial information are the natural next steps for separating the non-seizure states.</p>
+
+<!-- ==================== REFERENCES ==================== -->
+<h2>References</h2>
+<ol class="refs">
+  <li>Andrzejak, R. G., Lehnertz, K., Mormann, F., Rieke, C., David, P., &amp; Elger, C. E. (2001).
+      Indications of nonlinear deterministic and finite-dimensional structures in time series of brain
+      electrical activity: Dependence on recording region and brain state. <i>Physical Review E</i>, 64(6),
+      061907.</li>
+  <li>Shimanto, H. <i>Epileptic Seizure Recognition</i> [Dataset]. Kaggle.
+      https://www.kaggle.com/datasets/harunshimanto/epileptic-seizure-recognition</li>
+  <li>Hjorth, B. (1970). EEG analysis based on time domain properties.
+      <i>Electroencephalography and Clinical Neurophysiology</i>, 29(3), 306&ndash;310.</li>
+  <li>Pedregosa, F., et al. (2011). Scikit-learn: Machine learning in Python.
+      <i>Journal of Machine Learning Research</i>, 12, 2825&ndash;2830.</li>
+  <li>Olszewski, R. T. (2001). Generalized feature extraction for structural pattern recognition in time-series
+      data. PhD thesis, Carnegie Mellon University.</li>
+</ol>
+
+<h3 style="margin-top:18px;">Code availability</h3>
+<p>All source code, feature extraction scripts, evaluation scripts and figure scripts are available at:
+<span class="githublink">https://github.com/__GITHUB_USER__/bmsp-epileptic-seizure</span></p>
+
+</body>
+</html>

@@ -1,0 +1,65 @@
+=== Step 1/3: EDA ===
+{
+  "n_segments": 11500,
+  "n_time_points": 178,
+  "sampling_frequency_hz": 173.61,
+  "segment_duration_s": 1.03,
+  "label_counts": {
+    "Seizure": 2300,
+    "Tumor region": 2300,
+    "Healthy area": 2300,
+    "Eyes closed": 2300,
+    "Eyes open": 2300
+  },
+  "binary_counts": {
+    "Seizure": 2300,
+    "Non-seizure": 9200
+  },
+  "n_recordings": 500,
+  "chunks_per_recording": 23,
+  "recordings_per_class": {
+    "Seizure": 100,
+    "Tumor region": 100,
+    "Healthy area": 100,
+    "Eyes closed": 100,
+    "Eyes open": 100
+  },
+  "chunks_per_class": {
+    "Seizure": 2300,
+    "Tumor region": 2300,
+    "Healthy area": 2300,
+    "Eyes closed": 2300,
+    "Eyes open": 2300
+  },
+  "max_distinct_labels_per_recording": 1,
+  "missing_values": 0,
+  "amplitude_min": -1885.0,
+  "amplitude_max": 2047.0,
+  "amplitude_mean": -7.722436248168051,
+  "amplitude_std": 164.58802877727965
+}
+Saved EDA figures to C:\Users\junzh\Doubao\chats\2026-12-28\new-chat\bmsp-epileptic-seizure\figures
+
+=== Step 2/3: Feature extraction ===
+Feature table: (11500, 31) (labels + 30 features) saved to C:\Users\junzh\Doubao\chats\2026-12-28\new-chat\bmsp-epileptic-seizure\results\features.csv
+
+=== Step 3/3: Model training & evaluation ===
+[binary_stratified] Logistic Regression      done in 0.2s  acc_oof=0.9813  f1/macroF1=0.9530
+[binary_stratified] SVM (RBF)                done in 1.3s  acc_oof=0.9907  f1/macroF1=0.9766
+[binary_stratified] Random Forest            done in 4.0s  acc_oof=0.9865  f1/macroF1=0.9661
+[binary_stratified] Hist Gradient Boosting   done in 3.7s  acc_oof=0.9897  f1/macroF1=0.9743
+[binary_stratified] MLP                      done in 5.8s  acc_oof=0.9887  f1/macroF1=0.9716
+[binary_grouped] Logistic Regression      done in 0.2s  acc_oof=0.9785  f1/macroF1=0.9460
+[binary_grouped] SVM (RBF)                done in 1.3s  acc_oof=0.9823  f1/macroF1=0.9554
+[binary_grouped] Random Forest            done in 3.7s  acc_oof=0.9813  f1/macroF1=0.9529
+[binary_grouped] Hist Gradient Boosting   done in 3.7s  acc_oof=0.9820  f1/macroF1=0.9547
+[binary_grouped] MLP                      done in 4.8s  acc_oof=0.9821  f1/macroF1=0.9550
+[multiclass] Logistic Regression      done in 1.1s  acc_oof=0.7470  f1/macroF1=0.7457
+[multiclass] SVM (RBF)                done in 12.0s  acc_oof=0.7918  f1/macroF1=0.7905
+[multiclass] Random Forest            done in 6.0s  acc_oof=0.8012  f1/macroF1=0.8005
+[multiclass] Hist Gradient Boosting   done in 18.7s  acc_oof=0.8210  f1/macroF1=0.8209
+[multiclass] MLP                      done in 9.4s  acc_oof=0.7916  f1/macroF1=0.7909
+Best binary: SVM (RBF) | Best 5-class: Hist Gradient Boosting
+All results saved to C:\Users\junzh\Doubao\chats\2026-12-28\new-chat\bmsp-epileptic-seizure\results
+
+Pipeline finished in 87.4s

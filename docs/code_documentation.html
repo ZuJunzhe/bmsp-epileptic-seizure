@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Code Documentation - EEG-based Epileptic Seizure Detection</title>
+<style>
+@page { size: A4; margin: 18mm 16mm; }
+body { font-family: "Segoe UI", "Times New Roman", "SimSun", sans-serif; font-size: 10.2pt; line-height: 1.5; color: #1b1f24; }
+h1 { font-size: 19pt; color: #1f3a5f; border-bottom: 2px solid #1f3a5f; padding-bottom: 6px; margin-top: 0; }
+h2 { font-size: 13.5pt; color: #1f3a5f; border-bottom: 1px solid #c9d3e0; padding-bottom: 3px; margin-top: 20px; page-break-after: avoid; }
+h3 { font-size: 11.3pt; color: #1f3a5f; margin-top: 14px; page-break-after: avoid; }
+p, li { text-align: justify; }
+p:has(+ table), p:has(+ pre) { page-break-after: avoid; }
+table { border-collapse: collapse; width: 100%; font-size: 9.2pt; margin: 8px 0 10px 0; page-break-inside: avoid; }
+th { background: #1f3a5f; color: #fff; padding: 4px 6px; }
+td { border-bottom: 1px solid #d6dde6; padding: 3px 6px; }
+tr:nth-child(even) td { background: #f5f8fb; }
+code { font-family: Consolas, "Courier New", monospace; font-size: 9pt; background: #f0f2f5; padding: 0 2px; border-radius: 2px; }
+pre { background: #f4f6f9; border: 1px solid #dce2ea; border-left: 3px solid #1f3a5f; padding: 8px 10px; font-size: 8.6pt; line-height: 1.35; overflow: hidden; white-space: pre-wrap; page-break-inside: avoid; }
+pre code { background: none; padding: 0; }
+blockquote { margin: 6px 0; padding: 6px 10px; background: #fffbe8; border-left: 3px solid #d9c66a; color: #444; }
+a { color: #1f4e8c; text-decoration: none; }
+hr { border: none; border-top: 1px solid #c9d3e0; margin: 14px 0; }
+</style></head>
+<body>
+<h1>EEG-Based Epileptic Seizure Detection Using Time-Frequency Features and Classical Machine Learning</h1>
+<p><strong>Course:</strong> Biomedical Signal Processing (Course Design Project)
+<strong>Student:</strong> Junzhe Zu (祖俊哲) · Student ID: 2315104042 · Class: Integrated Circuits Class 2 (集成2班)
+<strong>Date:</strong> December 2026</p>
+<hr />
+<h2>1. Overview</h2>
+<p>This project builds a complete and reproducible biomedical signal processing pipeline on the public
+<strong>Epileptic Seizure Recognition</strong> EEG dataset (11,500 segments, 178 samples each, 5 classes).
+I try to answer two questions:</p>
+<ol>
+<li><strong>Binary task:</strong> If I only use simple features from the time, frequency and wavelet domains, and
+   classical machine learning models, how well can I tell seizure segments from non-seizure segments?</li>
+<li><strong>Five-class task:</strong> If the non-seizure segments are split into four states (tumour region, healthy
+   area, eyes closed, eyes open), which classes are easy to confuse, and why?</li>
+</ol>
+<p>The pipeline follows the required steps:
+<strong>understand the data → preprocess → extract features → classify and analyse</strong>.</p>
+<h2>2. Dataset</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td>Kaggle: <code>harunshimanto/epileptic-seizure-recognition</code> (from the Bonn EEG database, Andrzejak et al., 2001)</td>
+</tr>
+<tr>
+<td>Samples</td>
+<td>11,500 segments, 178 time points each</td>
+</tr>
+<tr>
+<td>Sampling rate</td>
+<td>173.61 Hz (about 1.03 s per segment, frequency resolution about 0.98 Hz)</td>
+</tr>
+<tr>
+<td>Labels</td>
+<td>1 = seizure activity; 2 = tumour region; 3 = healthy brain area; 4 = eyes closed; 5 = eyes open (from the Kaggle description)</td>
+</tr>
+<tr>
+<td>Class balance</td>
+<td>2,300 segments per class (binary: 2,300 seizure vs 9,200 non-seizure)</td>
+</tr>
+<tr>
+<td>Original recordings</td>
+<td>500 recordings (100 per class), each 23.6 s / 4,097 samples, cut into 23 shuffled 1-s chunks</td>
+</tr>
+<tr>
+<td>Segment identifier</td>
+<td><code>X{chunk}.{recording_id}</code>, e.g. <code>X21.V1.791</code> = chunk 21 of recording <code>V1.791</code>, or <code>X8.V11</code>. <strong><code>X1</code>–<code>X23</code> is the chunk index, not a subject</strong></td>
+</tr>
+<tr>
+<td>Missing values</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>Note: the course slide says each segment is about 23.6 s. That is the length of the original recording.
+The Kaggle release cuts each 4,097-sample recording into 23 chunks of 178 samples (about 1.03 s each;
+also explained on the Kaggle page). So all spectral calculations use 173.61 Hz and a 0.98 Hz bin spacing.</p>
+</blockquote>
+<h2>3. Method</h2>
+<h3>3.1 Preprocessing</h3>
+<ul>
+<li>Check the file: 178 numeric sample columns, labels in 1–5, no missing values.</li>
+<li>No extra band-pass filter: the recordings are already limited to 0.5–85 Hz.</li>
+<li>Feature scaling (<code>StandardScaler</code>) is put <strong>inside each cross-validation fold</strong> for Logistic Regression,
+  SVM and MLP, so the scaler only sees the training folds. Tree models do not need scaling.</li>
+<li>The mean is removed before the FFT, so the zero-frequency bin will not dominate the spectrum.</li>
+</ul>
+<h3>3.2 Feature extraction (30 features per segment)</h3>
+<table>
+<thead>
+<tr>
+<th>Family</th>
+<th>Count</th>
+<th>Features</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Time domain</td>
+<td>13</td>
+<td>mean, std, skewness, kurtosis, RMS, peak-to-peak, mean absolute amplitude, log energy, zero-crossing rate, line length, Hjorth activity, Hjorth mobility, Hjorth complexity</td>
+</tr>
+<tr>
+<td>Frequency domain (FFT, 0.5–85 Hz)</td>
+<td>11</td>
+<td>relative band power in delta (0.5–4 Hz), theta (4–8 Hz), alpha (8–13 Hz), beta (13–30 Hz), gamma (30–85 Hz); log total power; spectral centroid; spectral bandwidth; normalized spectral entropy; spectral edge frequency (95%); peak frequency</td>
+</tr>
+<tr>
+<td>Wavelet (db4, level 4)</td>
+<td>6</td>
+<td>relative energy of sub-bands A4, D4, D3, D2, D1; wavelet entropy</td>
+</tr>
+</tbody>
+</table>
+<h3>3.3 Classifiers</h3>
+<p>Five classifiers are compared, all with random seed 42:</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Setting</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic Regression</td>
+<td>L2 penalty, max_iter = 3000, features standardized</td>
+</tr>
+<tr>
+<td>SVM (RBF)</td>
+<td>C = 10, gamma = "scale", features standardized</td>
+</tr>
+<tr>
+<td>Random Forest</td>
+<td>300 trees, min_samples_leaf = 2</td>
+</tr>
+<tr>
+<td>Hist Gradient Boosting</td>
+<td>300 iterations, learning rate 0.08</td>
+</tr>
+<tr>
+<td>MLP</td>
+<td>hidden layers (64, 32), early stopping, batch size 128</td>
+</tr>
+</tbody>
+</table>
+<h3>3.4 Evaluation protocol</h3>
+<ul>
+<li><strong>Stratified 5-fold cross-validation</strong> (shuffled, seed 42) for both tasks. This is the usual
+  segment-level test and can be compared with most published results on this Kaggle dataset.</li>
+<li><strong>Recording-level grouped 5-fold cross-validation</strong> (<code>StratifiedGroupKFold</code> by recording ID) for the
+  binary task. All 23 chunks of a recording stay in one fold. Because chunks of one recording are very
+  similar, the random split is too optimistic; this grouped test gives the honest result for new recordings.</li>
+<li>Metrics: accuracy, precision, recall, F1 (seizure class), specificity and ROC-AUC for the binary task;
+  accuracy, macro-precision, macro-recall, macro-F1 and weighted F1 for the five-class task. Confusion
+  matrices, ROC curves and per-class reports are computed from out-of-fold (OOF) predictions. F1 is reported
+  together with accuracy because the binary task is imbalanced (1 : 4).</li>
+</ul>
+<h2>4. Results</h2>
+<h3>4.1 Binary task — seizure vs non-seizure (stratified 5-fold CV, OOF)</h3>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Accuracy</th>
+<th>F1 (seizure)</th>
+<th>ROC-AUC</th>
+<th>Specificity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic Regression</td>
+<td>0.9813 ± 0.0023</td>
+<td>0.9530 ± 0.0059</td>
+<td>0.9975</td>
+<td>0.9897</td>
+</tr>
+<tr>
+<td><strong>SVM (RBF)</strong></td>
+<td><strong>0.9907 ± 0.0021</strong></td>
+<td><strong>0.9766 ± 0.0053</strong></td>
+<td>0.9989</td>
+<td>0.9952</td>
+</tr>
+<tr>
+<td>Random Forest</td>
+<td>0.9865 ± 0.0012</td>
+<td>0.9661 ± 0.0031</td>
+<td>0.9983</td>
+<td>0.9930</td>
+</tr>
+<tr>
+<td>Hist Gradient Boosting</td>
+<td>0.9897 ± 0.0018</td>
+<td>0.9743 ± 0.0045</td>
+<td><strong>0.9991</strong></td>
+<td>0.9937</td>
+</tr>
+<tr>
+<td>MLP</td>
+<td>0.9887 ± 0.0018</td>
+<td>0.9717 ± 0.0044</td>
+<td>0.9989</td>
+<td>0.9938</td>
+</tr>
+</tbody>
+</table>
+<p>Best model: <strong>SVM (RBF)</strong>. It finds 2,237 of 2,300 seizure segments (recall 0.9726), and only 44 of 9,200
+non-seizure segments are wrongly flagged (precision 0.9807).</p>
+<h3>4.2 Binary task — recording-level grouped 5-fold CV (unseen recordings)</h3>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Accuracy</th>
+<th>F1 (seizure)</th>
+<th>ROC-AUC</th>
+<th>Δ F1 vs stratified</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic Regression</td>
+<td>0.9785 ± 0.0023</td>
+<td>0.9460 ± 0.0061</td>
+<td>0.9958</td>
+<td>−0.0070</td>
+</tr>
+<tr>
+<td>SVM (RBF)</td>
+<td>0.9823 ± 0.0026</td>
+<td>0.9554 ± 0.0072</td>
+<td>0.9970</td>
+<td>−0.0212</td>
+</tr>
+<tr>
+<td>Random Forest</td>
+<td>0.9813 ± 0.0085</td>
+<td>0.9529 ± 0.0227</td>
+<td>0.9965</td>
+<td>−0.0132</td>
+</tr>
+<tr>
+<td>Hist Gradient Boosting</td>
+<td>0.9820 ± 0.0066</td>
+<td>0.9547 ± 0.0178</td>
+<td>0.9974</td>
+<td>−0.0196</td>
+</tr>
+<tr>
+<td>MLP</td>
+<td>0.9821 ± 0.0030</td>
+<td>0.9550 ± 0.0077</td>
+<td>0.9958</td>
+<td>−0.0166</td>
+</tr>
+</tbody>
+</table>
+<p>When all 23 chunks of a recording stay in one fold, the seizure-class F1 drops by 0.7–2.1 points
+(accuracy from about 0.99 to about 0.98). This shows that part of the stratified-CV result comes from
+similar chunks of the same recording being in both training and test folds. Under the grouped test, SVM,
+MLP and Histogram Gradient Boosting are almost the same at the top (F1 about 0.955).</p>
+<h3>4.3 Five-class task (stratified 5-fold CV, OOF)</h3>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Accuracy</th>
+<th>Macro-F1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic Regression</td>
+<td>0.7470 ± 0.0116</td>
+<td>0.7457 ± 0.0112</td>
+</tr>
+<tr>
+<td>SVM (RBF)</td>
+<td>0.7918 ± 0.0157</td>
+<td>0.7905 ± 0.0159</td>
+</tr>
+<tr>
+<td>Random Forest</td>
+<td>0.8012 ± 0.0065</td>
+<td>0.8005 ± 0.0067</td>
+</tr>
+<tr>
+<td><strong>Hist Gradient Boosting</strong></td>
+<td><strong>0.8210 ± 0.0077</strong></td>
+<td><strong>0.8209 ± 0.0076</strong></td>
+</tr>
+<tr>
+<td>MLP</td>
+<td>0.7916 ± 0.0091</td>
+<td>0.7908 ± 0.0092</td>
+</tr>
+</tbody>
+</table>
+<p>Best model: <strong>Hist Gradient Boosting</strong>. Per-class OOF results:</p>
+<table>
+<thead>
+<tr>
+<th>Class</th>
+<th>Precision</th>
+<th>Recall</th>
+<th>F1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Seizure</td>
+<td>0.9764</td>
+<td>0.9717</td>
+<td>0.9741</td>
+</tr>
+<tr>
+<td>Tumour region</td>
+<td>0.7151</td>
+<td>0.6887</td>
+<td>0.7017</td>
+</tr>
+<tr>
+<td>Healthy area</td>
+<td>0.7114</td>
+<td>0.7243</td>
+<td>0.7178</td>
+</tr>
+<tr>
+<td>Eyes closed</td>
+<td>0.8979</td>
+<td>0.8526</td>
+<td>0.8747</td>
+</tr>
+<tr>
+<td>Eyes open</td>
+<td>0.8077</td>
+<td>0.8674</td>
+<td>0.8365</td>
+</tr>
+</tbody>
+</table>
+<p>Most errors are between <strong>tumour region ↔ healthy area</strong> (577 + 515 segments) and between
+<strong>eyes closed ↔ eyes open</strong> (302 + 177 segments). Seizure segments are still the easiest to detect.</p>
+<h3>4.4 Feature importance (Random Forest, five-class model)</h3>
+<p>Top Gini importances: <code>hjorth_complexity</code> (0.085), <code>std</code> (0.071), <code>total_power_log</code> (0.069),
+<code>line_length</code> (0.058), <code>hjorth_activity</code> (0.058), <code>hjorth_mobility</code> (0.056), <code>peak_to_peak</code> (0.048),
+<code>spectral_centroid</code> (0.044), <code>rms</code> (0.042), <code>rel_power_beta</code> (0.040). Full table in
+<code>results/rf_feature_importance.csv</code>.</p>
+<h3>4.5 Figures</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>figures/fig1_class_distribution.png</code></td>
+<td>5-class and binary class balance</td>
+</tr>
+<tr>
+<td><code>figures/fig2_sample_waveforms.png</code></td>
+<td>One example EEG segment per class</td>
+</tr>
+<tr>
+<td><code>figures/fig3_feature_distributions.png</code></td>
+<td>Feature distributions across classes</td>
+</tr>
+<tr>
+<td><code>figures/fig4_model_comparison.png</code></td>
+<td>Model comparison (binary and five-class)</td>
+</tr>
+<tr>
+<td><code>figures/fig5_confusion_matrices.png</code></td>
+<td>Confusion matrices of the best models</td>
+</tr>
+<tr>
+<td><code>figures/fig6_roc_binary.png</code></td>
+<td>ROC curves, binary task</td>
+</tr>
+<tr>
+<td><code>figures/fig7_group_cv_comparison.png</code></td>
+<td>Stratified vs grouped CV</td>
+</tr>
+<tr>
+<td><code>figures/fig8_feature_importance.png</code></td>
+<td>Top-15 Random Forest feature importances</td>
+</tr>
+</tbody>
+</table>
+<h2>5. Repository structure</h2>
+<pre><code>bmsp-epileptic-seizure/
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── data/
+│   └── README.md                 # data source and download steps (CSV not committed)
+├── src/
+│   ├── config.py                 # paths, constants, class names
+│   ├── features.py               # loading + 30 hand-made features
+│   ├── eda.py                    # summary statistics + EDA figures
+│   ├── train.py                  # CV experiments, metrics tables, result figures
+│   └── run_all.py                # one command to run the whole pipeline
+├── figures/                      # generated figures (PNG)
+├── results/                      # metric tables, reports, logs (CSV/JSON/TXT)
+├── report/
+│   ├── cover/                    # official cover template + filled covers
+│   ├── report.html               # English report body (source of the PDF)
+│   ├── build_pdfs.py             # cover + report + README -&gt; PDF files
+│   └── BMSP_Report_2315104042_ZuJunzhe.pdf
+└── docs/
+    ├── code_documentation.html   # README rendered to HTML
+    └── BMSP_CodeDocumentation_2315104042_ZuJunzhe.pdf   # cover + README rendered to PDF
+</code></pre>
+<h2>6. How to run</h2>
+<p>Tested with <strong>Python 3.11</strong> on Windows, CPU only. The full pipeline takes about 1.5 minutes.</p>
+<pre><code class="language-bash"># 1. (optional) create an environment
+python -m venv .venv
+.venv\Scripts\activate            # Windows
+# source .venv/bin/activate       # Linux / macOS
+
+# 2. install dependencies
+pip install -r requirements.txt
+
+# 3. download the dataset into data/ (see data/README.md), then run everything
+cd src
+python run_all.py
+</code></pre>
+<p>You can also run single steps:</p>
+<pre><code class="language-bash">cd src
+python eda.py          # EDA summary + figures 1-2
+python features.py     # inspect the feature table only
+python train.py        # needs results/features.csv; produces metrics + figures 3-8
+</code></pre>
+<p>The last lines of the console output should be:</p>
+<pre><code>Best binary: SVM (RBF) | Best 5-class: Hist Gradient Boosting
+Pipeline finished in ~87s
+</code></pre>
+<h3>Output files</h3>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>results/eda_summary.json</code></td>
+<td>dataset summary statistics</td>
+</tr>
+<tr>
+<td><code>results/features.csv</code></td>
+<td>feature table (11,500 × 30 features + label)</td>
+</tr>
+<tr>
+<td><code>results/metrics_binary_stratified.csv</code></td>
+<td>per-model metrics, binary stratified CV</td>
+</tr>
+<tr>
+<td><code>results/metrics_binary_grouped.csv</code></td>
+<td>per-model metrics, binary recording-level grouped CV</td>
+</tr>
+<tr>
+<td><code>results/metrics_multiclass.csv</code></td>
+<td>per-model metrics, five-class CV</td>
+</tr>
+<tr>
+<td><code>results/classification_report_*_best.txt</code></td>
+<td>per-class report + confusion matrix of best models</td>
+</tr>
+<tr>
+<td><code>results/rf_feature_importance.csv</code></td>
+<td>Random Forest Gini importance of all 30 features</td>
+</tr>
+<tr>
+<td><code>figures/*.png</code></td>
+<td>all 8 figures</td>
+</tr>
+</tbody>
+</table>
+<h2>7. Reproducibility notes</h2>
+<ul>
+<li>All random operations use <code>random_state = 42</code>: <code>StratifiedKFold(shuffle=True, random_state=42)</code> and
+  <code>StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)</code>.</li>
+<li>Feature extraction is deterministic. No data augmentation and no pretrained models are used.</li>
+<li>The only data-dependent preprocessing (standardization) is fitted inside each training fold.</li>
+<li>Software versions: Python 3.11.9, numpy 2.4.6, pandas 3.1.2, scipy 1.17.1, scikit-learn 1.8.0,
+  matplotlib 3.11.2, PyWavelets 1.9.0.</li>
+</ul>
+<h2>8. References</h2>
+<ol>
+<li>Andrzejak, R. G., et al. (2001). Indications of nonlinear deterministic and finite-dimensional
+   structures in time series of brain electrical activity. <em>Physical Review E</em>, 64, 061907.</li>
+<li>Harun Shimanto. <em>Epileptic Seizure Recognition</em> dataset, Kaggle.
+   https://www.kaggle.com/datasets/harunshimanto/epileptic-seizure-recognition</li>
+<li>Hjorth, B. (1970). EEG analysis based on time domain properties.
+   <em>Electroencephalography and Clinical Neurophysiology</em>, 29(3), 306–310.</li>
+<li>Pedregosa, F., et al. (2011). Scikit-learn: Machine learning in Python.
+   <em>Journal of Machine Learning Research</em>, 12, 2825–2830.</li>
+</ol>
+</body></html>

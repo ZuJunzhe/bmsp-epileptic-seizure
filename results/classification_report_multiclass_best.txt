@@ -1,0 +1,20 @@
+Best five-class model (by OOF macro-F1): Hist Gradient Boosting
+
+              precision    recall  f1-score   support
+
+     Seizure     0.9764    0.9717    0.9741      2300
+       Tumor     0.7151    0.6887    0.7017      2300
+     Healthy     0.7114    0.7243    0.7178      2300
+ Eyes closed     0.8979    0.8526    0.8747      2300
+   Eyes open     0.8077    0.8674    0.8365      2300
+
+    accuracy                         0.8210     11500
+   macro avg     0.8217    0.8210    0.8209     11500
+weighted avg     0.8217    0.8210    0.8209     11500
+
+Confusion matrix (rows=true, cols=pred), order: Seizure, Tumor, Healthy, Eyes closed, Eyes open
+[[2235   49    5   10    1]
+ [  44 1584  577   10   85]
+ [   6  515 1666   26   87]
+ [   4   17   16 1961  302]
+ [   0   50   78  177 1995]]
